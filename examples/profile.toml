@@ -1,0 +1,49 @@
+# ~/.config/wrap-mcp/profiles/<nazwa>.toml  (wybór: --profile <nazwa>)
+# Bez sekretów: tylko nazwy sejfów, folderów, grup, ścieżek i referencje.
+
+backend     = "1password"   # domyślny backend: 1password | bitwarden | hashicorp | keepassxc
+timeout     = 60            # sekundy na jedno wywołanie CLI
+unset       = ["OP_TAG"]    # zmienne, których serwer nie dostanie
+resolve_env = true          # rozwiązuj referencje wpisane wprost w "env" klienta MCP
+
+# --- konfiguracja backendów (wszystkie sekcje opcjonalne) -------------------
+
+[backends.1password]
+# account = "my.1password.com"      # --account dla op
+# vault   = "Private"               # domyślny sejf dla dostawcy openstack
+
+[backends.bitwarden]                # Bitwarden lub Vaultwarden (CLI 'bw')
+# session_file = "~/.config/wrap-mcp/bw-session"   # plik 0600 z kluczem z 'bw unlock --raw'
+# sync = true                       # 'bw sync' przed odczytem
+
+[backends.hashicorp]                # HashiCorp Vault albo OpenBao (cli = "bao")
+# address    = "https://hcv.example:8200"
+# namespace  = "admin"
+# token_file = "~/.vault-token"     # domyślnie i tak używany przez CLI
+
+[backends.keepassxc]
+# database = "~/Passwords.kdbx"
+# key_file = "~/Passwords.keyx"
+# password_command = ["secret-tool", "lookup", "keepassxc", "main"]
+# password_ref = "op://Private/keepassxc/password"
+# no_password = true                # tylko key_file
+
+# --- dostawcy ----------------------------------------------------------------
+
+[[provider]]
+type = "openstack"
+# backend = "keepassxc"             # domyślnie: 'backend' z góry profilu
+tag = "OS_TAG"                      # 1password: vault + tag
+# folder = "OpenStack"              # bitwarden
+# path   = "secret/openstack"       # hashicorp
+# group  = "OpenStack"              # keepassxc (i/lub tag = "openstack")
+# cloud  = "example-cloud"          # jak OS_CLOUD (zmienna środowiskowa wygrywa)
+# cloud_name_var = "CLOUD_NAME"     # "" wyłącza eksport nazwy chmury
+
+[[provider]]
+type = "env"
+[provider.vars]
+GITLAB_TOKEN = "op://Private/gitlab/token"
+# GRAFANA_TOKEN = "bw://grafana#api_token"
+# DB_PASSWORD   = "vault://secret/app/db#password"
+# JIRA_TOKEN    = "kp://Work/Jira#token"
