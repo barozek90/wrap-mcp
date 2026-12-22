@@ -10,14 +10,62 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from wrap_mcp.errors import WrapError
+from wrap_mcp.fsutil import untrusted_reason
 
 DEFAULT_TIMEOUT = 60
+MAX_STDERR = 500
+
+
+def clip(text: str) -> str:
+    """CLI stderr for an error message, bounded in length."""
+    text = text.strip()
+    return text if len(text) <= MAX_STDERR else text[:MAX_STDERR] + " […]"
+
+
+def trusted_which(exe: str, path: str, stage: str, label: str = "") -> str:
+    """Find a helper that receives secrets (vault CLI, password command).
+
+    A name with ``/`` is used as given. A bare name is searched in ``path``,
+    skipping relative entries and directories or files that another user
+    could have written, so a planted ``op`` or ``keepassxc-cli`` earlier in
+    PATH is not picked up.
+    """
+    what = f"'{exe}'" + (f" ({label})" if label else "")
+    if "/" in exe:
+        full = os.path.expanduser(exe)
+        if not (os.path.isfile(full) and os.access(full, os.X_OK)):
+            raise WrapError(f"[{stage}] {what} nie istnieje lub nie jest wykonywalny")
+        reason = untrusted_reason(os.stat(full))
+        if reason:
+            raise WrapError(f"[{stage}] {what} {reason}")
+        return full
+    skipped: list[str] = []
+    for entry in (p for p in path.split(":") if p):
+        if not os.path.isabs(entry):
+            skipped.append(f"{entry} (ścieżka względna)")
+            continue
+        candidate = os.path.join(entry, exe)
+        try:
+            directory = os.stat(entry)
+            if not (os.path.isfile(candidate) and os.access(candidate, os.X_OK)):
+                continue
+            reason = untrusted_reason(directory) or untrusted_reason(os.stat(candidate))
+        except OSError:
+            continue
+        if reason:
+            skipped.append(f"{candidate} ({reason})")
+            continue
+        return candidate
+    hint = f"; pominięte: {'; '.join(skipped)}" if skipped else ""
+    raise WrapError(
+        f"[{stage}] polecenie {what} nie jest w zaufanym katalogu PATH ({path}){hint} "
+        f"- podaj pełną ścieżkę w profilu"
+    )
 
 
 class CliRunner:
@@ -43,16 +91,7 @@ class CliRunner:
         self._environ = dict(environ)
 
     def executable(self, stage: str) -> str:
-        path = self._environ.get("PATH", "")
-        if "/" in self.exe:
-            exe = os.path.expanduser(self.exe)
-            if os.path.isfile(exe) and os.access(exe, os.X_OK):
-                return exe
-            raise WrapError(f"[{stage}] '{self.exe}' ({self.label}) nie istnieje lub nie jest wykonywalny")
-        found = shutil.which(self.exe, path=path)
-        if found is None:
-            raise WrapError(f"[{stage}] polecenie '{self.exe}' ({self.label}) nie jest w PATH ({path})")
-        return found
+        return trusted_which(self.exe, self._environ.get("PATH", ""), stage, self.label)
 
     def _hint(self, stderr: str) -> str:
         low = stderr.casefold()
@@ -78,7 +117,7 @@ class CliRunner:
                 f"[{stage}] '{self.label}' nie odpowiedziało w {self.timeout}s{self.timeout_hint}"
             ) from None
         except subprocess.CalledProcessError as exc:
-            stderr = (exc.stderr or "").strip()
+            stderr = clip(exc.stderr or "")
             raise WrapError(
                 f"[{stage}] '{self.label} {args[0] if args else ''}' zwróciło kod "
                 f"{exc.returncode}: {stderr}{self._hint(stderr)}"

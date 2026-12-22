@@ -32,6 +32,8 @@ class OnePassword(Backend):
     DEFAULT_CLI = "op"
     CONFIG = {"cli": str, "account": str, "vault": str}
     SELECTOR = {"vault": str, "tag": str}
+    CREDENTIAL_ENV = ("OP_SERVICE_ACCOUNT_TOKEN", "OP_CONNECT_TOKEN")
+    CREDENTIAL_ENV_PREFIXES = ("OP_SESSION_",)
     TIMEOUT_HINT = " - odblokuj 1Password i sprawdź integrację CLI (Settings -> Developer)"
 
     def base_args(self) -> list[str]:
@@ -60,5 +62,9 @@ class OnePassword(Backend):
                 ["item", "get", item_id, "--vault", vault, "--format", "json"],
             ))
 
-        refs = [ItemRef(e["title"].strip(), loader(e["id"], e["title"].strip())) for e in entries]
+        refs = [
+            ItemRef(e["title"].strip(), loader(e["id"], e["title"].strip()),
+                    f"op://{vault}/{e['title'].strip()}")
+            for e in entries
+        ]
         return f"1password: sejf '{vault}', tag '{tag}'", refs

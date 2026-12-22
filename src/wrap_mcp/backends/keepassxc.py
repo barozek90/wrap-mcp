@@ -21,7 +21,8 @@ from typing import Any
 from wrap_mcp.backends.base import STR_LIST, Backend, ItemRef, check_options
 from wrap_mcp.errors import WrapError
 from wrap_mcp.items import Item, make_item
-from wrap_mcp.refs import Ref, scheme_of
+from wrap_mcp.refs import Ref, entry_ref, scheme_of
+from wrap_mcp.runner import clip, trusted_which
 
 DEFAULT_GROUP = "OpenStack"
 PASSWORD_ENV = "KEEPASSXC_PASSWORD"
@@ -99,6 +100,7 @@ class KeePassXC(Backend):
         "password_ref": str,
     }
     SELECTOR = {"group": str, "tag": str}
+    CREDENTIAL_ENV = (PASSWORD_ENV,)
     TIMEOUT_HINT = " - sprawdź ścieżkę bazy i źródło hasła"
 
     @classmethod
@@ -143,11 +145,15 @@ class KeePassXC(Backend):
             return self._run_password_command(stage, command)
         ref = self.config.get("password_ref")
         if ref:
-            return self.env.resolve(f"{stage}/password_ref", ref)
+            return (self.env.resolve_trusted or self.env.resolve)(f"{stage}/password_ref", ref)
         value = self.env.environ.get(PASSWORD_ENV, "")
         if value:
             if scheme_of(value) not in (None, "kp"):
                 return self.env.resolve(f"{stage}/{PASSWORD_ENV}", value)
+            self.env.note(
+                f"UWAGA: {PASSWORD_ENV} zawiera jawne hasło główne - użyj 'password_command' "
+                f"albo referencji (op://, bw://, vault://)"
+            )
             return value
         raise WrapError(
             f"[{stage}] brak hasła do bazy KeePassXC: ustaw 'password_command', "
@@ -156,16 +162,17 @@ class KeePassXC(Backend):
 
     def _run_password_command(self, stage: str, command: list[str]) -> str:
         where = f"{stage}/password_command"
+        exe = trusted_which(command[0], self.env.environ.get("PATH", ""), where)
         try:
             result = subprocess.run(
-                command, check=True, capture_output=True, text=True,
+                [exe, *command[1:]], check=True, capture_output=True, text=True,
                 stdin=subprocess.DEVNULL, timeout=self.env.timeout, env=dict(self.env.environ),
             )
         except subprocess.TimeoutExpired:
             raise WrapError(f"[{where}] '{command[0]}' nie odpowiedziało w {self.env.timeout}s") from None
         except subprocess.CalledProcessError as exc:
             raise WrapError(
-                f"[{where}] '{command[0]}' zwróciło kod {exc.returncode}: {(exc.stderr or '').strip()}"
+                f"[{where}] '{command[0]}' zwróciło kod {exc.returncode}: {clip(exc.stderr or '')}"
             ) from None
         except OSError as exc:
             raise WrapError(f"[{where}] nie mogę uruchomić '{command[0]}': {exc}") from None
@@ -224,5 +231,5 @@ class KeePassXC(Backend):
             parts.append(f"grupa '{'/'.join(group) or root_name}'")
         if tag:
             parts.append(f"tag '{tag}'")
-        refs = [ItemRef(e.item.title, (lambda e=e: e.item)) for e in chosen]
+        refs = [ItemRef(e.item.title, (lambda e=e: e.item), entry_ref("kp", e.path)) for e in chosen]
         return f"keepassxc: {', '.join(parts)}", refs

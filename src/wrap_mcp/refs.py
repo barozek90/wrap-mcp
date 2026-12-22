@@ -32,6 +32,11 @@ class Ref:
     field: str | None     # decoded part after '#', None when absent
 
 
+def entry_ref(scheme: str, path: str) -> str:
+    """Reference to a whole entry, with ``%`` and ``#`` in ``path`` encoded."""
+    return f"{scheme}://{path.replace('%', '%25').replace('#', '%23')}"
+
+
 def scheme_of(value: str) -> str | None:
     head, sep, _ = value.partition("://")
     return head if sep and head in SCHEMES else None

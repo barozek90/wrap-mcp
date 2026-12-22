@@ -1,14 +1,11 @@
-import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
+from conftest import run_cli
 from wrap_mcp.envfix import harden
 from wrap_mcp.errors import WrapError
 from wrap_mcp.launcher import prepare, resolve_command
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_env_references_are_resolved(fake, args):
@@ -60,16 +57,11 @@ def test_missing_command(fake, args):
         prepare(args(command=[]), fake.environ())
 
 
-def test_stale_absolute_command_falls_back_to_path(fake):
-    found, warning = resolve_command("/nonexistent/op", f"{fake.bin}")
-    assert found == str(fake.bin / "op")
-    assert "nie istnieje" in warning
-
-
-def run_cli(env, *argv):
-    env = {**env, "PYTHONPATH": str(ROOT / "src")}
-    return subprocess.run([sys.executable, "-m", "wrap_mcp", *argv], capture_output=True, text=True,
-                          env=env, stdin=subprocess.DEVNULL, timeout=60)
+def test_stale_absolute_command_is_an_error(fake):
+    """A wrong path must not silently become 'whatever has that name in PATH'."""
+    assert resolve_command("op", f"{fake.bin}") == str(fake.bin / "op")
+    with pytest.raises(WrapError, match="'/nonexistent/op' nie istnieje"):
+        resolve_command("/nonexistent/op", f"{fake.bin}")
 
 
 def test_cli_exec_passes_environment(fake):
@@ -78,7 +70,14 @@ def test_cli_exec_passes_environment(fake):
     proc = run_cli(env, "--", sys.executable, "-c", "import os; print(os.environ['GITLAB_TOKEN'])")
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout == "tok-1\n"
-    assert proc.stderr == ""
+    # Only the "no policy" notice, and never the value.
+    assert proc.stderr.startswith("wrap-mcp: UWAGA: polityka: BRAK") and proc.stderr.count("\n") == 1
+    assert "tok-1" not in proc.stderr
+
+
+def test_cli_exec_is_silent_without_secrets(fake):
+    proc = run_cli(fake.environ(), "--", sys.executable, "-c", "print('ok')")
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "ok\n", "")
 
 
 def test_cli_check_prints_no_secrets(fake):

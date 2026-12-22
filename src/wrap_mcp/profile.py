@@ -7,6 +7,7 @@ names and references, never secrets.
     backend     = "1password"   # default backend for providers without 'backend'
     timeout     = 60            # seconds per CLI call
     unset       = ["OP_TAG"]    # variables not passed on to the server
+    keep        = ["VAULT_TOKEN"]   # vault credentials the server may inherit after all
     resolve_env = true          # resolve references found in the environment
 
     [backends.keepassxc]
@@ -35,10 +36,11 @@ from typing import Any
 
 from wrap_mcp.backends import DEFAULT_BACKEND, REGISTRY as BACKENDS, canonical
 from wrap_mcp.errors import WrapError
+from wrap_mcp.fsutil import check_trusted_file
 from wrap_mcp.providers import REGISTRY as PROVIDERS
 
 _NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
-_TOP_KEYS = {"backend", "timeout", "unset", "resolve_env", "backends", "provider"}
+_TOP_KEYS = {"backend", "timeout", "unset", "keep", "resolve_env", "backends", "provider"}
 BUILTIN_DEFAULT = "default"
 BUILTIN_OPENSTACK = "openstack"
 
@@ -56,6 +58,7 @@ class Profile:
     backend: str                                   # canonical default backend
     timeout: int | None = None
     unset: tuple[str, ...] = ()
+    keep: tuple[str, ...] = ()                     # vault credentials passed on to the server
     resolve_env: bool = True
     backends: dict[str, dict[str, Any]] = field(default_factory=dict)
     providers: tuple[ProviderSpec, ...] = ()
@@ -80,6 +83,8 @@ def profiles_dir(environ: Mapping[str, str]) -> Path:
 
 def _parse(path: Path, name: str, backend_override: str | None) -> Profile:
     where = f"profil {path}"
+    # A profile can run commands (password_command), so it must be ours alone.
+    check_trusted_file(path, where)
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
@@ -98,6 +103,9 @@ def _parse(path: Path, name: str, backend_override: str | None) -> Profile:
     unset = data.get("unset", [])
     if not isinstance(unset, list) or not all(isinstance(x, str) for x in unset):
         raise WrapError(f"[{where}] 'unset' musi być listą nazw zmiennych")
+    keep = data.get("keep", [])
+    if not isinstance(keep, list) or not all(isinstance(x, str) for x in keep):
+        raise WrapError(f"[{where}] 'keep' musi być listą nazw zmiennych")
     resolve_env = data.get("resolve_env", True)
     if not isinstance(resolve_env, bool):
         raise WrapError(f"[{where}] 'resolve_env' musi być true/false")
@@ -131,7 +139,10 @@ def _parse(path: Path, name: str, backend_override: str | None) -> Profile:
     if not specs and not resolve_env:
         raise WrapError(f"[{where}] brak sekcji [[provider]] i wyłączone 'resolve_env' - profil nic nie robi")
 
-    return Profile(name, str(path), backend, timeout, tuple(unset), resolve_env, configs, tuple(specs))
+    return Profile(
+        name=name, source=str(path), backend=backend, timeout=timeout, unset=tuple(unset),
+        keep=tuple(keep), resolve_env=resolve_env, backends=configs, providers=tuple(specs),
+    )
 
 
 def load_profile(
