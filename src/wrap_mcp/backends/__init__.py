@@ -11,6 +11,7 @@ from wrap_mcp.backends.hashicorp import HashiCorp
 from wrap_mcp.backends.keepassxc import KeePassXC
 from wrap_mcp.backends.onepassword import OnePassword
 from wrap_mcp.errors import WrapError
+from wrap_mcp.policy import Policy
 from wrap_mcp.refs import parse_ref
 
 REGISTRY: dict[str, type[Backend]] = {
@@ -49,10 +50,18 @@ class BackendSet:
         environ: Mapping[str, str],
         timeout: int,
         note: Callable[[str], None],
+        policy: Policy | None = None,
     ) -> None:
         self._configs = configs
-        self._env = Env(environ=environ, timeout=timeout, resolve=self.resolve, note=note)
+        self._policy = policy
+        self._env = Env(environ=environ, timeout=timeout, resolve=self.resolve, note=note,
+                        resolve_trusted=self.resolve_trusted)
         self._made: dict[str, Backend] = {}
+
+    def check_ref(self, stage: str, value: str) -> None:
+        """Raise when the policy does not allow handing ``value`` to the server."""
+        if self._policy is not None:
+            self._policy.check(stage, value)
 
     def get(self, name: str) -> Backend:
         if name not in self._made:
@@ -60,6 +69,13 @@ class BackendSet:
         return self._made[name]
 
     def resolve(self, stage: str, value: str) -> str:
+        """Value of a reference that came from the environment or a provider."""
+        if parse_ref(value) is not None:
+            self.check_ref(stage, value)
+        return self.resolve_trusted(stage, value)
+
+    def resolve_trusted(self, stage: str, value: str) -> str:
+        """Value of a reference the profile uses for itself (not policy-checked)."""
         ref = parse_ref(value)
         if ref is None:
             raise WrapError(f"[{stage}] {value!r} nie jest referencją (op://, bw://, vault://, kp://)")

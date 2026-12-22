@@ -159,8 +159,25 @@ def test_keepassxc_profile_with_env_provider(fake, args):
 
 def test_same_inputs_same_directory(fake, args):
     fake.update(op={"items": {"Private": [make_op_item("EXAMPLE-CLOUD")]}})
-    first = prepare(args(profile="openstack"), fake.environ())
-    second = prepare(args(profile="openstack"), fake.environ())
-    third = prepare(args(profile="openstack"), fake.environ(OS_CLOUD="EXAMPLE-CLOUD"))
+    fake.profile('[[provider]]\ntype = "openstack"\nfiles = "tmpfs"\n')
+    first = prepare(args(profile="test"), fake.environ())
+    second = prepare(args(profile="test"), fake.environ())
+    third = prepare(args(profile="test"), fake.environ(OS_CLOUD="EXAMPLE-CLOUD"))
     assert first.env["OS_CLIENT_CONFIG_FILE"] == second.env["OS_CLIENT_CONFIG_FILE"]
     assert first.env["OS_CLIENT_CONFIG_FILE"] != third.env["OS_CLIENT_CONFIG_FILE"]
+    assert first.env["OS_CLIENT_SECURE_FILE"].startswith(str(fake.run))
+    assert_private(first)
+
+
+def test_default_leaves_no_files(fake, args):
+    fake.update(op={"items": {"Private": [make_op_item("EXAMPLE-CLOUD")]}})
+    prepared = prepare(args(profile="openstack"), fake.environ())
+    assert prepared.env["OS_CLIENT_SECURE_FILE"].startswith("/proc/self/fd/")
+    assert list(fake.run.iterdir()) == []
+    with pytest.raises(OSError):                       # sealed: the server cannot alter it
+        open(prepared.env["OS_CLIENT_SECURE_FILE"], "w")
+
+
+def test_files_option_is_validated():
+    with pytest.raises(WrapError, match="'files' musi mieć wartość 'memfd' lub 'tmpfs'"):
+        validate({"files": "disk"}, "w", "1password")

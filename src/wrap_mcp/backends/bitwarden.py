@@ -14,7 +14,7 @@ from typing import Any
 from wrap_mcp.backends.base import Backend, Env, ItemRef, read_token_file
 from wrap_mcp.errors import WrapError
 from wrap_mcp.items import Item, make_item
-from wrap_mcp.refs import Ref
+from wrap_mcp.refs import Ref, entry_ref
 
 DEFAULT_FOLDER = "OpenStack"
 _UNLOCK_HINT = (
@@ -42,6 +42,7 @@ class Bitwarden(Backend):
     DEFAULT_CLI = "bw"
     CONFIG = {"cli": str, "session_file": str, "sync": bool}
     SELECTOR = {"folder": str}
+    CREDENTIAL_ENV = ("BW_SESSION", "BW_PASSWORD", "BW_CLIENTID", "BW_CLIENTSECRET")
     TIMEOUT_HINT = _UNLOCK_HINT
     ERROR_HINTS = {
         "locked": _UNLOCK_HINT,
@@ -78,5 +79,9 @@ class Bitwarden(Backend):
             what = "brak folderu" if not matches else "kilka folderów o nazwie"
             raise WrapError(f"[{stage}] {what} '{folder}' (znalezione: {names})")
         items = self.runner.json(stage, ["list", "items", "--folderid", matches[0]["id"]]) or []
-        refs = [ItemRef(i.get("name", "").strip(), (lambda i=i: normalize(i))) for i in items]
+        refs = [
+            ItemRef(i.get("name", "").strip(), (lambda i=i: normalize(i)),
+                    entry_ref("bw", i.get("name", "").strip()))
+            for i in items
+        ]
         return f"bitwarden: folder '{folder}'", refs

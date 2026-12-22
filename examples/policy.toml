@@ -1,0 +1,18 @@
+# ~/.config/wrap-mcp/policy.toml  (chmod 600; ścieżki nie da się zmienić zmienną środowiskową)
+# Gdy plik istnieje, launcher wyda tylko referencje dozwolone przez którąś regułę.
+
+[[allow]]
+# Wpis bez pola = wszystkie pola wpisu; '*' obejmuje też '/'.
+refs     = ["op://Private/gitlab", "kp://Work/*"]
+# Opcjonalnie: tylko dla tego polecenia serwera (ścieżka po realpath) ...
+commands = ["~/.local/bin/uvx"]
+# ... i tylko dla takiej linii poleceń (argumenty połączone spacjami).
+argv     = ["* --from git+https://github.com/example/mcp-gitlab.git@* mcp-gitlab"]
+
+[[allow]]
+refs = ["bw://grafana#api_token"]           # jedno pole, dowolne polecenie
+
+[[allow]]
+# Dostawca openstack: wpisy sprawdzane jako op://SEJF/TYTUŁ, bw://TYTUŁ,
+# vault://ŚCIEŻKA/KLUCZ, kp://GRUPA/TYTUŁ.
+refs = ["op://Private/EXAMPLE-CLOUD", "kp://OpenStack/*"]

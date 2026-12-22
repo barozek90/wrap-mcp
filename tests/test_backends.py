@@ -67,7 +67,7 @@ def test_op_timeout(fake):
 
 def test_missing_cli(fake):
     backends = BackendSet({}, {"PATH": str(fake.tmp / "empty")}, 5, lambda m: None)
-    with pytest.raises(WrapError, match="polecenie 'op' \\(op\\) nie jest w PATH"):
+    with pytest.raises(WrapError, match="polecenie 'op' \\(op\\) nie jest w zaufanym katalogu PATH"):
         backends.resolve("s", "op://a/b/c")
 
 

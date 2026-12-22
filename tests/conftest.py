@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -259,6 +260,29 @@ class Fake:
 @pytest.fixture
 def fake(tmp_path):
     return Fake(tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def policy_file(tmp_path, monkeypatch):
+    """The policy lives in the real home directory; tests get their own (absent) file."""
+    path = tmp_path / "policy.toml"
+    monkeypatch.setattr("wrap_mcp.policy.policy_path", lambda: path)
+    return path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run_cli(env, *argv):
+    """Run the launcher as a real process (it reads the real user's policy file)."""
+    from wrap_mcp import policy
+
+    real = Path(policy.pwd.getpwuid(os.getuid()).pw_dir) / ".config" / "wrap-mcp" / "policy.toml"
+    if real.exists():
+        pytest.skip(f"{real} istnieje - testy procesowe wymagają braku polityki użytkownika")
+    env = {**env, "PYTHONPATH": str(ROOT / "src")}
+    return subprocess.run([sys.executable, "-m", "wrap_mcp", *argv], capture_output=True, text=True,
+                          env=env, stdin=subprocess.DEVNULL, timeout=60)
 
 
 def make_args(command=None, profile=None, profile_file=None, backend=None, check=False,

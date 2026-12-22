@@ -10,10 +10,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from wrap_mcp.backends import BackendSet
+from wrap_mcp.backends import REGISTRY as BACKENDS, BackendSet
 from wrap_mcp.envfix import harden
 from wrap_mcp.errors import WrapError
 from wrap_mcp.fsutil import private_dir, runtime_base
+from wrap_mcp.policy import load_policy
 from wrap_mcp.profile import Profile, load_profile
 from wrap_mcp.providers import REGISTRY
 from wrap_mcp.providers.base import Context
@@ -28,6 +29,17 @@ ALWAYS_UNSET = (
     "WRAP_MCP_TIMEOUT",
     "KEEPASSXC_PASSWORD",
 )
+# Credentials of the stores themselves (BW_SESSION, VAULT_TOKEN, ...): the
+# server gets single values, not the key to everything. 'keep' in the profile
+# is the only way to pass one on.
+CREDENTIAL_ENV = tuple(sorted({name for cls in BACKENDS.values() for name in cls.CREDENTIAL_ENV}))
+CREDENTIAL_ENV_PREFIXES = tuple(
+    sorted({prefix for cls in BACKENDS.values() for prefix in cls.CREDENTIAL_ENV_PREFIXES})
+)
+
+
+def is_store_credential(name: str) -> bool:
+    return name in CREDENTIAL_ENV or name.startswith(CREDENTIAL_ENV_PREFIXES)
 
 
 def note(message: str) -> None:
@@ -44,18 +56,18 @@ class Prepared:
     set_vars: list[str] = field(default_factory=list)
 
 
-def resolve_command(cmd: str, path: str) -> tuple[str, str | None]:
-    """Find the server command; a stale absolute path falls back to PATH."""
-    if "/" in cmd and os.path.isfile(cmd) and os.access(cmd, os.X_OK):
-        return cmd, None
-    name = os.path.basename(cmd)
-    found = shutil.which(name, path=path)
-    if not found:
-        raise WrapError(f"[command] nie znaleziono '{cmd}' ani '{name}' w PATH={path}")
-    warning = None
+def resolve_command(cmd: str, path: str) -> str:
+    """Find the server command. A path is used exactly as given, never guessed."""
     if "/" in cmd:
-        warning = f"'{cmd}' nie istnieje, używam {found} (popraw ścieżkę w configu klienta)"
-    return found, warning
+        if os.path.isfile(cmd) and os.access(cmd, os.X_OK):
+            return cmd
+        raise WrapError(
+            f"[command] '{cmd}' nie istnieje lub nie jest wykonywalny (popraw ścieżkę w configu klienta)"
+        )
+    found = shutil.which(cmd, path=path)
+    if not found:
+        raise WrapError(f"[command] nie znaleziono '{cmd}' w PATH={path}")
+    return found
 
 
 def _debug_report(env: Mapping[str, str]) -> None:
@@ -82,9 +94,7 @@ def prepare(args: Any, environ: Mapping[str, str]) -> Prepared:
 
     command = None
     if command_line:
-        command, warning = resolve_command(command_line[0], env["PATH"])
-        if warning:
-            note(f"UWAGA: {warning}")
+        command = resolve_command(command_line[0], env["PATH"])
 
     profile = load_profile(
         args.profile or env.get("WRAP_MCP_PROFILE") or None,
@@ -105,7 +115,8 @@ def prepare(args: Any, environ: Mapping[str, str]) -> Prepared:
             runtime_dir.append(private_dir(runtime_base(env, note) / "wrap-mcp"))
         return runtime_dir[0]
 
-    backends = BackendSet(profile.backends, env, timeout, note)
+    policy = load_policy(command, command_line[1:])
+    backends = BackendSet(profile.backends, env, timeout, note, policy)
     context = Context(
         backends=backends,
         default_backend=profile.backend,
@@ -139,7 +150,16 @@ def prepare(args: Any, environ: Mapping[str, str]) -> Prepared:
     child = dict(env)
     for name in (*ALWAYS_UNSET, *profile.unset):
         child.pop(name, None)
+    dropped = sorted(n for n in child if is_store_credential(n) and n not in profile.keep)
+    for name in dropped:
+        del child[name]
     child.update(merged)
+
+    if dropped:
+        summary.append(f"usunięte poświadczenia sejfu: {', '.join(dropped)}")
+    summary.append(policy.describe())
+    if merged and not policy.active:
+        note(f"UWAGA: {policy.describe()}")
 
     return Prepared(
         profile=profile,

@@ -15,7 +15,7 @@ from typing import Any
 from wrap_mcp.backends.base import Backend, Env, ItemRef, read_token_file
 from wrap_mcp.errors import WrapError
 from wrap_mcp.items import Item, make_item
-from wrap_mcp.refs import Ref
+from wrap_mcp.refs import Ref, entry_ref
 
 DEFAULT_PATH = "secret/openstack"
 _TOKEN_HINT = " - sprawdź token (vault login, ~/.vault-token, VAULT_TOKEN albo 'token_file')"
@@ -27,6 +27,7 @@ class HashiCorp(Backend):
     DEFAULT_CLI = "vault"
     CONFIG = {"cli": str, "address": str, "namespace": str, "token_file": str}
     SELECTOR = {"path": str}
+    CREDENTIAL_ENV = ("VAULT_TOKEN", "BAO_TOKEN")
     TIMEOUT_HINT = " - sprawdź VAULT_ADDR / 'address' i dostępność serwera"
     ERROR_HINTS = {"permission denied": _TOKEN_HINT, "missing client token": _TOKEN_HINT}
 
@@ -62,7 +63,8 @@ class HashiCorp(Backend):
         base = (selector.get("path") or DEFAULT_PATH).strip("/")
         keys = self.runner.json(stage, ["kv", "list", "-format=json", base]) or []
         refs = [
-            ItemRef(key, (lambda key=key: self.item(f"hashicorp/{base}/{key}", f"{base}/{key}")))
+            ItemRef(key, (lambda key=key: self.item(f"hashicorp/{base}/{key}", f"{base}/{key}")),
+                    entry_ref("vault", f"{base}/{key}"))
             for key in keys
             if isinstance(key, str) and not key.endswith("/")
         ]

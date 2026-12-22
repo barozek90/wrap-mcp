@@ -20,6 +20,11 @@ Fields (labels are matched case-insensitively):
     interface                           default: public
     identity_api_version                default: 3
     verify_cert                         default: true (false = ignore TLS certificate)
+
+The two files are sealed in-memory files (``memfd``) passed to the server as
+``/proc/self/fd/N``. ``files = "tmpfs"`` writes them to the private runtime
+directory instead, for servers started through something that closes
+inherited descriptors; those files stay until logout.
 """
 
 from __future__ import annotations
@@ -31,7 +36,7 @@ from typing import Any
 from wrap_mcp.backends import REGISTRY, canonical
 from wrap_mcp.backends.base import check_options
 from wrap_mcp.errors import WrapError
-from wrap_mcp.fsutil import private_dir, write_private_atomic
+from wrap_mcp.fsutil import private_dir, secret_fd, write_private_atomic
 from wrap_mcp.items import Item
 from wrap_mcp.providers.base import Context, Result
 
@@ -46,7 +51,9 @@ DEFAULTS = {
     "verify_cert": "true",
 }
 PROJECT_SCOPE_FIELDS = ["project_name", "project_domain_name"]
-COMMON_OPTIONS = {"backend": str, "cloud": str, "cloud_name_var": str}
+COMMON_OPTIONS = {"backend": str, "cloud": str, "cloud_name_var": str, "files": str}
+FILES_MEMFD = "memfd"
+FILES_TMPFS = "tmpfs"
 _TRUE = {"true", "yes", "1"}
 _FALSE = {"false", "no", "0"}
 
@@ -61,6 +68,8 @@ def validate(options: dict[str, Any], where: str, default_backend: str) -> None:
     # cloud_name_var = "" is allowed: it disables exporting the cloud name.
     checked = {k: v for k, v in options.items() if not (k == "cloud_name_var" and v == "")}
     check_options(checked, spec, where, f"dostawcy 'openstack' (backend '{backend}')")
+    if options.get("files", FILES_MEMFD) not in (FILES_MEMFD, FILES_TMPFS):
+        raise WrapError(f"[{where}] opcja 'files' musi mieć wartość '{FILES_MEMFD}' lub '{FILES_TMPFS}'")
 
 
 def _parse_bool(stage: str, name: str, value: Any) -> bool:
@@ -146,6 +155,8 @@ def apply(ctx: Context, options: dict[str, Any]) -> Result:
                 f"'{seen[folded]}', porównanie bez rozróżniania wielkości liter)"
             )
         seen[folded] = title
+        if entry.ref:
+            ctx.backends.check_ref(f"openstack/wpis '{title}'", entry.ref)
         item = entry.load()
         clouds[title], secure[title] = build_cloud(Item(title=title, fields=item.fields))
 
@@ -156,19 +167,29 @@ def apply(ctx: Context, options: dict[str, Any]) -> Result:
             f"Dostępne: {available}"
         )
 
-    # Same inputs -> same directory and content, so concurrent launchers
-    # (terminal + desktop client) can safely replace the files atomically.
-    key = f"{backend_name}|{json.dumps(selector, sort_keys=True)}|{wanted or '*'}"
-    digest = hashlib.sha256(key.encode()).hexdigest()[:10]
-    out = private_dir(ctx.runtime() / f"openstack-{digest}")
     # JSON is valid YAML, and needs no YAML library.
-    write_private_atomic(out / "clouds.yaml", json.dumps({"clouds": clouds}, indent=2))
-    write_private_atomic(out / "secure.yaml", json.dumps({"clouds": secure}, indent=2))
+    clouds_text = json.dumps({"clouds": clouds}, indent=2)
+    secure_text = json.dumps({"clouds": secure}, indent=2)
+    if options.get("files", FILES_MEMFD) == FILES_MEMFD:
+        # Sealed in-memory files inherited by the server: nothing is left
+        # behind when it exits (after exec nobody could clean up).
+        clouds_path = secret_fd("wrap-mcp-clouds.yaml", clouds_text)
+        secure_path = secret_fd("wrap-mcp-secure.yaml", secure_text)
+    else:
+        # Same inputs -> same directory and content, so concurrent launchers
+        # (terminal + desktop client) can safely replace the files atomically.
+        key = f"{backend_name}|{json.dumps(selector, sort_keys=True)}|{wanted or '*'}"
+        digest = hashlib.sha256(key.encode()).hexdigest()[:10]
+        out = private_dir(ctx.runtime() / f"openstack-{digest}")
+        write_private_atomic(out / "clouds.yaml", clouds_text)
+        write_private_atomic(out / "secure.yaml", secure_text)
+        clouds_path, secure_path = str(out / "clouds.yaml"), str(out / "secure.yaml")
+        ctx.note(f"UWAGA: pliki z hasłami OpenStack zostają w {out} po zakończeniu serwera (files = \"tmpfs\")")
 
     result = Result(
         env={
-            "OS_CLIENT_CONFIG_FILE": str(out / "clouds.yaml"),
-            "OS_CLIENT_SECURE_FILE": str(out / "secure.yaml"),
+            "OS_CLIENT_CONFIG_FILE": clouds_path,
+            "OS_CLIENT_SECURE_FILE": secure_path,
         }
     )
     if wanted:

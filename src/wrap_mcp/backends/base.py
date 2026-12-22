@@ -24,6 +24,9 @@ class Env:
     timeout: int
     resolve: Callable[[str, str], str]   # (stage, reference) -> value, for cross-backend refs
     note: Callable[[str], None]
+    # Like ``resolve`` but for references written in the (trusted) profile
+    # itself, e.g. the KeePassXC master password; not subject to the policy.
+    resolve_trusted: Callable[[str, str], str] | None = None
 
 
 @dataclass(frozen=True)
@@ -32,6 +35,7 @@ class ItemRef:
 
     title: str
     load: Callable[[], Item]
+    ref: str = ""            # reference-like name of the entry, checked against the policy
 
 
 def check_options(
@@ -73,6 +77,9 @@ class Backend:
     SELECTOR: ClassVar[dict[str, Any]] = {}   # openstack provider options for listing items
     TIMEOUT_HINT: ClassVar[str] = ""
     ERROR_HINTS: ClassVar[dict[str, str]] = {}
+    # Variables that unlock the store itself; never passed on to the server.
+    CREDENTIAL_ENV: ClassVar[tuple[str, ...]] = ()
+    CREDENTIAL_ENV_PREFIXES: ClassVar[tuple[str, ...]] = ()
 
     def __init__(self, env: Env, config: Mapping[str, Any]) -> None:
         self.env = env

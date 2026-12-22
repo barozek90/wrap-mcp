@@ -4,6 +4,7 @@
 backend     = "1password"   # domyślny backend: 1password | bitwarden | hashicorp | keepassxc
 timeout     = 60            # sekundy na jedno wywołanie CLI
 unset       = ["OP_TAG"]    # zmienne, których serwer nie dostanie
+# keep      = ["VAULT_TOKEN"]   # poświadczenia sejfu, które serwer ma jednak odziedziczyć
 resolve_env = true          # rozwiązuj referencje wpisane wprost w "env" klienta MCP
 
 # --- konfiguracja backendów (wszystkie sekcje opcjonalne) -------------------
@@ -39,6 +40,7 @@ tag = "OS_TAG"                      # 1password: vault + tag
 # group  = "OpenStack"              # keepassxc (i/lub tag = "openstack")
 # cloud  = "example-cloud"          # jak OS_CLOUD (zmienna środowiskowa wygrywa)
 # cloud_name_var = "CLOUD_NAME"     # "" wyłącza eksport nazwy chmury
+# files  = "tmpfs"                  # pliki w $XDG_RUNTIME_DIR zamiast w pamięci (zostają do wylogowania)
 
 [[provider]]
 type = "env"
